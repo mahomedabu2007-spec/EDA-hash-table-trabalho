@@ -5,110 +5,148 @@ import modelo.Estudante;
 
 /**
  * Tabela Hash com enderecamento aberto e Double Hashing.
- * Sequencia de sondagem: h(k,i) = (h1(k) + i*h2(k)) mod m
- *
- * PESSOA 1: estrutura, h1, h2, sondagem, colisoes, estados.
- * PESSOA 2: redimensionamento (marcado com TODO) e contadores/estatisticas.
+ * Sondagem: h(k,i) = (h1(k) + i * h2(k)) mod m
  */
 public class TabelaHash {
 
+    public static final int CAPACIDADE_INICIAL = 1009;
+    private static final double FATOR_MAXIMO = 0.70;
+
     private Entrada[] tabela;
-    private int capacidade;
-    private int n;            // posicoes OCUPADAS
-    private final int capacidadeInicial;
+    private int capacidade;       // m
+    private int n;                // posicoes OCUPADAS
+    private int capacidadeInicial;
+
+    // contadores (apenas das insercoes pedidas, nao das reinsercoes do redimensionamento)
+    private int insercoes;
+    private long colisoes;
+    private long sondagens;
+    private int maiorSondagem;
+    private int redimensionamentos;
 
     public TabelaHash(int capacidadeInicial) {
-        this.capacidade = proximoPrimo(capacidadeInicial);
-        this.capacidadeInicial = this.capacidade;
-        this.tabela = criarTabela(this.capacidade);
-        this.n = 0;
+        capacidade = proximoPrimo(capacidadeInicial);
+        this.capacidadeInicial = capacidade;
+        tabela = criarTabela(capacidade);
     }
 
-    private static Entrada[] criarTabela(int m) {
+    private Entrada[] criarTabela(int m) {
         Entrada[] t = new Entrada[m];
-        for (int i = 0; i < m; i++) t[i] = new Entrada(); // todas VAZIO
+        for (int i = 0; i < m; i++) {
+            t[i] = new Entrada();
+        }
         return t;
     }
 
-    // ---------------- Conversao codigo -> numero ----------------
+    // ---------- funcoes hash ----------
 
-    /** Converte o codigo (String) num inteiro nao negativo. */
-    static long chaveNumerica(String codigo) {
-        boolean soDigitos = !codigo.isEmpty() && codigo.length() <= 18;
-        for (int i = 0; i < codigo.length() && soDigitos; i++) {
-            if (!Character.isDigit(codigo.charAt(i))) soDigitos = false;
-        }
-        if (soDigitos) return Long.parseLong(codigo);
-
-        // codigos nao numericos: hash polinomial (base 31)
-        long h = 0;
-        for (int i = 0; i < codigo.length(); i++) {
-            h = (h * 31 + codigo.charAt(i)) & Long.MAX_VALUE;
-        }
-        return h;
+    private long chave(String codigo) {
+        return Long.parseLong(codigo);
     }
 
-    // ---------------- Funcoes hash ----------------
-
-    /** h1(k) = k mod m  -> posicao inicial, em [0, m-1] */
-    int h1(String codigo) {
-        return (int) Math.floorMod(chaveNumerica(codigo), (long) capacidade);
+    /** h1(k) = k mod m  (posicao inicial) */
+    public int h1(String codigo) {
+        return (int) (chave(codigo) % capacidade);
     }
 
-    /** h2(k) = 1 + (k mod (m-1)) -> passo, em [1, m-1]; nunca 0 */
-    int h2(String codigo) {
-        return 1 + (int) Math.floorMod(chaveNumerica(codigo), (long) (capacidade - 1));
+    /** h2(k) = 1 + (k mod (m-1))  (passo, nunca 0) */
+    public int h2(String codigo) {
+        return 1 + (int) (chave(codigo) % (capacidade - 1));
     }
 
-    /** h(k,i) = (h1(k) + i*h2(k)) mod m */
-    int sondar(String codigo, int i) {
-        long indice = (long) h1(codigo) + (long) i * h2(codigo);
-        return (int) (indice % capacidade);
+    private int posicao(int h1, int h2, int i) {
+        return (int) (((long) h1 + (long) i * h2) % capacidade);
     }
 
-    // ---------------- Operacoes basicas ----------------
+    // ---------- operacoes ----------
 
-    /** @return true se inseriu; false se codigo duplicado ou tabela cheia */
+    /** Devolve false se o codigo ja existe. */
     public boolean inserir(Estudante e) {
-        // TODO (Pessoa 2): se (n+1)/capacidade > 0.70 -> redimensionar()
-        if (pesquisar(e.getCodigo()) != null) return false;   // duplicado
+        boolean inseriu = inserirNaTabela(e, true);
+        if (inseriu && fatorCarga() > FATOR_MAXIMO) {
+            redimensionar();
+        }
+        return inseriu;
+    }
 
-        int primeiroRemovido = -1;
+    private boolean inserirNaTabela(Estudante e, boolean contar) {
+        String codigo = e.getCodigo();
+        int h1 = h1(codigo);
+        int h2 = h2(codigo);
+
+        int livre = -1;          // primeira posicao VAZIO ou REMOVIDO
+        int sondagensAteLivre = 0;
+
         for (int i = 0; i < capacidade; i++) {
-            int idx = sondar(e.getCodigo(), i);
-            Entrada en = tabela[idx];
+            int indice = posicao(h1, h2, i);
+            Entrada en = tabela[indice];
 
             if (en.estado == Entrada.OCUPADO) {
-                // TODO (Pessoa 2): contar colisao e sondagem
-                continue;
+                if (en.estudante.getCodigo().equals(codigo)) {
+                    return false;                 // codigo duplicado
+                }
+            } else {
+                if (livre == -1) {
+                    livre = indice;
+                    sondagensAteLivre = i + 1;
+                }
+                if (en.estado == Entrada.VAZIO) {
+                    break;                        // fim da cadeia: nao ha duplicado
+                }
             }
-            // VAZIO ou REMOVIDO: pode inserir aqui
-            colocar(idx, e);
-            return true;
         }
-        return false; // tabela cheia
+
+        if (livre == -1) {
+            return false;                         // tabela cheia
+        }
+
+        tabela[livre].estudante = e;
+        tabela[livre].estado = Entrada.OCUPADO;
+        n++;
+
+        if (contar) {
+            insercoes++;
+            sondagens += sondagensAteLivre;
+            colisoes += sondagensAteLivre - 1;
+            if (sondagensAteLivre > maiorSondagem) {
+                maiorSondagem = sondagensAteLivre;
+            }
+        }
+        return true;
     }
 
     public Estudante pesquisar(String codigo) {
+        int h1 = h1(codigo);
+        int h2 = h2(codigo);
+
         for (int i = 0; i < capacidade; i++) {
-            Entrada en = tabela[sondar(codigo, i)];
-            if (en.estado == Entrada.VAZIO) return null;      // fim da cadeia
+            Entrada en = tabela[posicao(h1, h2, i)];
+
+            if (en.estado == Entrada.VAZIO) {
+                return null;                      // fim da cadeia
+            }
             if (en.estado == Entrada.OCUPADO
                     && en.estudante.getCodigo().equals(codigo)) {
                 return en.estudante;
             }
-            // REMOVIDO ou outro codigo: continua a sondar
+            // REMOVIDO ou outro codigo: continua
         }
         return null;
     }
 
     public boolean remover(String codigo) {
+        int h1 = h1(codigo);
+        int h2 = h2(codigo);
+
         for (int i = 0; i < capacidade; i++) {
-            Entrada en = tabela[sondar(codigo, i)];
-            if (en.estado == Entrada.VAZIO) return false;
+            Entrada en = tabela[posicao(h1, h2, i)];
+
+            if (en.estado == Entrada.VAZIO) {
+                return false;
+            }
             if (en.estado == Entrada.OCUPADO
                     && en.estudante.getCodigo().equals(codigo)) {
-                en.estado = Entrada.REMOVIDO;   // NUNCA voltar a VAZIO
+                en.estado = Entrada.REMOVIDO;     // nunca VAZIO
                 en.estudante = null;
                 n--;
                 return true;
@@ -117,51 +155,90 @@ public class TabelaHash {
         return false;
     }
 
-    private void colocar(int idx, Estudante e) {
-        tabela[idx].estudante = e;
-        tabela[idx].estado = Entrada.OCUPADO;
-        n++;
-    }
+    // ---------- redimensionamento ----------
 
-    // ---------------- Apoio a outras pessoas ----------------
+    private void redimensionar() {
+        Entrada[] antiga = tabela;
+        int capacidadeAntiga = capacidade;
 
-    public int tamanho()            { return n; }
-    public int getCapacidade()      { return capacidade; }
-    public int getCapacidadeInicial() { return capacidadeInicial; }
-    public double fatorCarga()      { return (double) n / capacidade; }
+        capacidade = proximoPrimo(2 * capacidadeAntiga);
+        tabela = criarTabela(capacidade);
+        n = 0;
 
-    /** Para a Pessoa 3 (estatisticas). */
-    public Estudante[] listarTodos() {
-        Estudante[] r = new Estudante[n];
-        int k = 0;
-        for (Entrada en : tabela) {
-            if (en.estado == Entrada.OCUPADO) r[k++] = en.estudante;
+        // cada elemento e reinserido atraves das funcoes hash (com o novo m)
+        for (int i = 0; i < capacidadeAntiga; i++) {
+            if (antiga[i].estado == Entrada.OCUPADO) {
+                inserirNaTabela(antiga[i].estudante, false);
+            }
         }
-        return r;
+        redimensionamentos++;
     }
 
-    /** Mostra a tabela (so para demonstracao/defesa). */
+    // ---------- consultas ----------
+
+    public int tamanho()               { return n; }
+    public int getCapacidade()         { return capacidade; }
+    public int getCapacidadeInicial()  { return capacidadeInicial; }
+    public double fatorCarga()         { return (double) n / capacidade; }
+    public long getColisoes()          { return colisoes; }
+    public long getSondagens()         { return sondagens; }
+    public int getMaiorSondagem()      { return maiorSondagem; }
+    public int getRedimensionamentos() { return redimensionamentos; }
+
+    public double mediaSondagens() {
+        if (insercoes == 0) {
+            return 0;
+        }
+        return (double) sondagens / insercoes;
+    }
+
+    /** Devolve todos os estudantes guardados na tabela. */
+    public Estudante[] listarTodos() {
+        Estudante[] resultado = new Estudante[n];
+        int k = 0;
+        for (int i = 0; i < capacidade; i++) {
+            if (tabela[i].estado == Entrada.OCUPADO) {
+                resultado[k] = tabela[i].estudante;
+                k++;
+            }
+        }
+        return resultado;
+    }
+
+    /** Mostra a tabela (para a demonstracao na defesa). */
     public void exibir() {
         for (int i = 0; i < capacidade; i++) {
             Entrada en = tabela[i];
-            String s = en.estado == Entrada.VAZIO ? "VAZIO"
-                     : en.estado == Entrada.REMOVIDO ? "REMOVIDO"
-                     : en.estudante.getCodigo();
-            System.out.println(i + " -> " + s);
+            String texto;
+            if (en.estado == Entrada.VAZIO) {
+                texto = "VAZIO";
+            } else if (en.estado == Entrada.REMOVIDO) {
+                texto = "REMOVIDO";
+            } else {
+                texto = en.estudante.getCodigo();
+            }
+            System.out.println(i + " -> " + texto);
         }
     }
 
-    // ---------------- Primos (m primo => h2 percorre toda a tabela) ----------------
+    // ---------- numeros primos ----------
 
-    public static boolean ehPrimo(int x) {
-        if (x < 2) return false;
-        if (x % 2 == 0) return x == 2;
-        for (int d = 3; (long) d * d <= x; d += 2) if (x % d == 0) return false;
+    private static boolean ehPrimo(int x) {
+        if (x < 2) {
+            return false;
+        }
+        for (int d = 2; (long) d * d <= x; d++) {
+            if (x % d == 0) {
+                return false;
+            }
+        }
         return true;
     }
 
-    public static int proximoPrimo(int x) {
-        while (!ehPrimo(x)) x++;
+    private static int proximoPrimo(int x) {
+        while (!ehPrimo(x)) {
+            x++;
+        }
         return x;
     }
 }
